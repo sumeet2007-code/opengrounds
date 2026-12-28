@@ -1,11 +1,20 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
+import {
+  APIProvider,
+  Map as GoogleMap,
+  AdvancedMarker,
+  Pin,
+  InfoWindow,
+  useAdvancedMarkerRef,
+  useMap,
+} from "@vis.gl/react-google-maps";
 import { AHMEDABAD_CENTER, AHMEDABAD_LOCALITIES, haversineDistanceKm } from "@/lib/ahmedabad";
 import { formatPaiseINR } from "@/lib/money";
 import type { Facility } from "@/types";
-import { MapPin, Navigation, AlertTriangle } from "lucide-react";
+import { MapPin, Navigation, KeyRound } from "lucide-react";
 
 interface AhmedabadMapProps {
   facilities: Facility[];
@@ -15,24 +24,64 @@ interface AhmedabadMapProps {
   heightClass?: string;
 }
 
-declare global {
-  interface Window {
-    google?: {
-      maps: {
-        Map: new (el: HTMLElement, opts: Record<string, unknown>) => {
-          panTo: (pos: { lat: number; lng: number }) => void;
-          setZoom: (z: number) => void;
-        };
-        Marker: new (opts: Record<string, unknown>) => {
-          addListener: (evt: string, cb: () => void) => void;
-          setMap: (m: unknown) => void;
-        };
-        InfoWindow: new (opts: { content: string }) => {
-          open: (map: unknown, marker: unknown) => void;
-        };
-      };
-    };
-  }
+function CameraController({
+  lat,
+  lng,
+  zoom,
+}: {
+  lat: number;
+  lng: number;
+  zoom: number;
+}) {
+  const map = useMap();
+  useEffect(() => {
+    if (!map) return;
+    map.panTo({ lat, lng });
+    map.setZoom(zoom);
+  }, [map, lat, lng, zoom]);
+  return null;
+}
+
+function FacilityAdvancedMarker({
+  facility,
+  isSelected,
+  onSelect,
+  onClose,
+}: {
+  facility: Facility;
+  isSelected: boolean;
+  onSelect: () => void;
+  onClose: () => void;
+}) {
+  const [markerRef, marker] = useAdvancedMarkerRef();
+
+  return (
+    <>
+      <AdvancedMarker
+        ref={markerRef}
+        position={{ lat: facility.latitude, lng: facility.longitude }}
+        onClick={onSelect}
+        title={facility.name}
+      >
+        <Pin
+          background={isSelected ? "#FFFFFF" : "#84CC16"}
+          borderColor="#071021"
+          glyphColor="#071021"
+          scale={isSelected ? 1.2 : 1.0}
+        />
+      </AdvancedMarker>
+      {isSelected && marker && (
+        <InfoWindow anchor={marker} maxWidth={260} onCloseClick={onClose}>
+          <div style={{ color: "#071021", fontSize: "12px", lineHeight: 1.4 }}>
+            <strong style={{ display: "block" }}>{facility.name}</strong>
+            <span>
+              {facility.sport} · {formatPaiseINR(facility.hourlyPricePaise)}/hr
+            </span>
+          </div>
+        </InfoWindow>
+      )}
+    </>
+  );
 }
 
 export function AhmedabadMap({
@@ -42,102 +91,83 @@ export function AhmedabadMap({
   focusZoom = AHMEDABAD_CENTER.zoom,
   heightClass = "h-96",
 }: AhmedabadMapProps) {
-  const apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || "";
-  const mapElRef = useRef<HTMLDivElement | null>(null);
-  const [selectedFacility, setSelectedFacility] = useState<Facility | null>(
-    facilities[0] || null
-  );
-  const [mapReady, setMapReady] = useState(false);
+  const apiKey = (process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY as string) || "";
+  const [selectedId, setSelectedId] = useState<string | null>(facilities[0]?.id || null);
 
-  useEffect(() => {
-    if (!apiKey || !mapElRef.current) return;
+  const selectedFacility =
+    facilities.find((f) => f.id === selectedId) || facilities[0] || null;
 
-    function initGoogleMap() {
-      const gmaps = window.google?.maps;
-      if (!gmaps || !mapElRef.current) return;
-      const map = new gmaps.Map(mapElRef.current, {
-        center: { lat: focusLat, lng: focusLng },
-        zoom: focusZoom,
-        mapTypeControl: true,
-        streetViewControl: false,
-      });
-
-      facilities.forEach((f) => {
-        const marker = new gmaps.Marker({
-          position: { lat: f.latitude, lng: f.longitude },
-          map,
-          title: f.name,
-        });
-        const info = new gmaps.InfoWindow({
-          content: `<div style="color:#071021;font-size:12px;"><strong>${f.name}</strong><br/>${f.sport} · ₹${f.hourlyPricePaise / 100}/hr</div>`,
-        });
-        marker.addListener("click", () => {
-          setSelectedFacility(f);
-          info.open(map, marker);
-        });
-      });
-      setMapReady(true);
-    }
-
-    if (window.google?.maps) {
-      initGoogleMap();
-      return;
-    }
-
-    const existing = document.getElementById("opengrounds-gmaps-script");
-    if (!existing) {
-      const script = document.createElement("script");
-      script.id = "opengrounds-gmaps-script";
-      script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&libraries=places`;
-      script.async = true;
-      script.onload = initGoogleMap;
-      document.head.appendChild(script);
-    } else {
-      existing.addEventListener("load", initGoogleMap);
-    }
-  }, [apiKey, facilities, focusLat, focusLng, focusZoom]);
-
-  // Real geospatial bounding projection over Ahmedabad (lat 22.96..23.13, lng 72.45..72.68)
-  const toPercentX = (lng: number) => Math.min(92, Math.max(8, ((lng - 72.45) / (72.68 - 72.45)) * 100));
-  const toPercentY = (lat: number) => Math.min(90, Math.max(10, (1 - (lat - 22.96) / (23.13 - 22.96)) * 100));
+  // Geospatial bounding projection over Ahmedabad for no-key development fallback
+  const toPercentX = (lng: number) =>
+    Math.min(92, Math.max(8, ((lng - 72.45) / (72.68 - 72.45)) * 100));
+  const toPercentY = (lat: number) =>
+    Math.min(90, Math.max(10, (1 - (lat - 22.96) / (23.13 - 22.96)) * 100));
 
   return (
     <div className="rounded-2xl border border-[#1C2D4F] bg-[#0D1A33] p-4 space-y-3">
       {!apiKey ? (
-        <div className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-[11px] text-amber-200">
-          <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-400" />
+        <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-[11px] text-amber-200 leading-relaxed">
+          <KeyRound className="h-4 w-4 shrink-0 mt-0.5 text-amber-400" />
           <span>
-            <strong>Google Maps Key Not Configured</strong> (<code>NEXT_PUBLIC_GOOGLE_MAPS_API_KEY</code> is unset). Showing an Ahmedabad Geospatial Coordinate Fallback centred at{" "}
-            <code>23.0225, 72.5714</code> (zoom 12) with real locality coordinates & Google Maps Directions links.
+            <strong>Google Maps Key Required (<code>NEXT_PUBLIC_GOOGLE_MAPS_API_KEY</code>):</strong>{" "}
+            For zero-cost prototyping with no billing card, generate a{" "}
+            <a
+              href="https://mapsplatform.google.com/maps-demo-key?utm_campaign=gmp_git_agentskills_v1"
+              target="_blank"
+              rel="noreferrer"
+              className="underline text-[#A3E635]"
+            >
+              Maps Demo Key
+            </a>{" "}
+            and add it to <code>.env.local</code>. Showing verified Ahmedabad locality coordinate fallback (23.0225, 72.5714) below.
           </span>
         </div>
       ) : (
         <div className="text-[11px] text-[#A3E635]">
-          Live Google Maps JS API {mapReady ? "active" : "loading"} — centred at 23.0225, 72.5714.
+          Google Maps Platform (@vis.gl/react-google-maps · AdvancedMarker) active — Ahmedabad (23.0225, 72.5714).
         </div>
       )}
 
       {apiKey ? (
-        <div ref={mapElRef} className={`${heightClass} w-full rounded-xl border border-[#1C2D4F]`} />
+        <div className={`${heightClass} w-full rounded-xl overflow-hidden border border-[#1C2D4F]`}>
+          <APIProvider apiKey={apiKey} libraries={["marker", "places"]} region="IN" language="en">
+            <GoogleMap
+              mapId="DEMO_MAP_ID"
+              defaultCenter={{ lat: AHMEDABAD_CENTER.latitude, lng: AHMEDABAD_CENTER.longitude }}
+              defaultZoom={AHMEDABAD_CENTER.zoom}
+              gestureHandling="greedy"
+              style={{ width: "100%", height: "100%" }}
+              internalUsageAttributionIds={["gmp_git_agentskills_v1"]}
+            >
+              <CameraController lat={focusLat} lng={focusLng} zoom={focusZoom} />
+              {facilities.map((f) => (
+                <FacilityAdvancedMarker
+                  key={f.id}
+                  facility={f}
+                  isSelected={selectedFacility?.id === f.id}
+                  onSelect={() => setSelectedId(f.id)}
+                  onClose={() => setSelectedId(null)}
+                />
+              ))}
+            </GoogleMap>
+          </APIProvider>
+        </div>
       ) : (
-        <div className={`relative ${heightClass} w-full rounded-xl border border-[#1C2D4F] bg-[#071021] overflow-hidden`}>
-          {/* Sabarmati River geospatial spine indicator */}
+        <div
+          className={`relative ${heightClass} w-full rounded-xl border border-[#1C2D4F] bg-[#071021] overflow-hidden`}
+        >
           <div
             aria-hidden="true"
             className="pointer-events-none absolute top-0 bottom-0 w-3 bg-sky-500/10 border-x border-sky-400/20"
             style={{ left: `${toPercentX(72.575)}%` }}
           />
-          {/* Subtle coordinate grid */}
           <div className="pointer-events-none absolute inset-0 opacity-20 bg-[radial-gradient(#334155_1px,transparent_1px)] [background-size:20px_20px]" />
-
-          {/* Focal marker */}
           <div
             style={{ left: `${toPercentX(focusLng)}%`, top: `${toPercentY(focusLat)}%` }}
             className="absolute -translate-x-1/2 -translate-y-1/2 h-4 w-4 rounded-full border-2 border-sky-400 bg-sky-400/30"
             title="Selected Search Center"
           />
 
-          {/* Sample zone labels */}
           {AHMEDABAD_LOCALITIES.filter((_, idx) => idx % 5 === 0).map((loc) => (
             <span
               key={loc.name}
@@ -148,14 +178,13 @@ export function AhmedabadMap({
             </span>
           ))}
 
-          {/* Verified Facility Markers plotted by real latitude/longitude */}
           {facilities.map((f) => {
             const selected = selectedFacility?.id === f.id;
             return (
               <button
                 key={f.id}
                 type="button"
-                onClick={() => setSelectedFacility(f)}
+                onClick={() => setSelectedId(f.id)}
                 style={{ left: `${toPercentX(f.longitude)}%`, top: `${toPercentY(f.latitude)}%` }}
                 className={`absolute -translate-x-1/2 -translate-y-1/2 inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold border shadow-lg transition ${
                   selected
