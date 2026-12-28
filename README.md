@@ -1,16 +1,16 @@
-# OpenGrounds — AI-Ready Sports Facility Discovery & Booking Marketplace
+# OpenGrounds — Complete Ahmedabad Sports Booking Platform
 
 **Tagline:** *Find Your Ground. Book Your Game.*
 
-OpenGrounds unlocks underutilised school grounds, college courts, and institutional sports facilities in Ahmedabad during non-school hours, featuring conflict-free slot booking, group cost-splitting, configurable platform commissions, and role-based player, organiser, owner, and admin consoles.
+OpenGrounds connects players and team organisers in Ahmedabad, Gujarat with verified schools, colleges, and institutional sports facilities during approved non-school hours.
 
-## Core Safeguards & Architecture
+## Core Architecture & Engineering Highlights
 
-- **Database Slot-Conflict Prevention:** Enforced in [001_initial_schema.sql](supabase/migrations/001_initial_schema.sql) via partial unique index `uniq_active_slot_booking` on `(facility_id, booking_date, start_hour)` and server-side check in `POST /api/bookings`.
-- **Restricted School Hours & Blocked Dates:** Public bookings are blocked during institutional school timetables (`restrictedStartHour`–`restrictedEndHour`) and owner-defined maintenance dates.
-- **Configurable Commission Engine:** Default 20% demo commission (`₹1,000` gross = `₹800` owner share + `₹200` platform commission), configurable per facility by Admins.
-- **Group Booking Split & Verified Payments:** Calculates per-player share (e.g., `₹1,000 / 15 = ₹66.67`), tracks participant responses, and marks participant contributions paid only when verified.
-- **Completed-Booking Review Enforcement:** `POST /api/reviews` rejects reviews unless the booking status is `Completed`.
+- **Real Ahmedabad Geography & Map (`23.0225, 72.5714`):** Supports all 31 Ahmedabad localities across West, North, East, South, and Central Ahmedabad ([ahmedabad.ts](src/lib/ahmedabad.ts)) with Haversine distance calculations, `/api/geo/search`, Google Maps JS API integration when `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` is provided, and an honest Ahmedabad coordinate fallback otherwise ([AhmedabadMap.tsx](src/components/AhmedabadMap.tsx)).
+- **Admin-Only Venue Research Module:** Tracks initial Ahmedabad leads (e.g., Sabarmati Riverfront Sports Complex, Veer Savarkar Sports Complex, Gujarat College Ground, LDCE Ground, EKA Arena, etc.) in `venue_research_leads` with `verification_status = 'unverified'` and `booking_enabled = false` until formal institutional review ([admin/research/page.tsx](src/app/admin/research/page.tsx)).
+- **Database Conflict Locking & Holds:** PostgreSQL partial exclusion constraint `no_overlapping_active_bookings` (`EXCLUDE USING gist`) and server-side slot hold validation ([001_initial_schema.sql](supabase/migrations/001_initial_schema.sql), `/api/bookings`).
+- **Razorpay Test Mode & Configurable Commission:** Server-side order creation (`/api/payments/order`), HMAC verification (`/api/payments/verify`), idempotent webhooks (`/api/payments/webhook`), and per-facility configurable commission rates.
+- **Single-Organiser Group Bookings & Private Document Vault:** Upfront organiser reservation MVP with player capacity locking (`/api/groups`), plus private institutional document signed URLs (`/api/documents/signed-url`).
 
 ## Local Run & Verification
 

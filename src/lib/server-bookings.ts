@@ -3,22 +3,34 @@ import { computeCommissionSplit } from "@/lib/money";
 import {
   SEED_BOOKINGS,
   SEED_FACILITIES,
+  SEED_RESEARCH_LEADS,
   SEED_REVIEWS,
 } from "@/data/seedData";
-import type { BookingRecord, Facility, ReviewRecord } from "@/types";
+import type {
+  BookingRecord,
+  Facility,
+  ReviewRecord,
+  VenueResearchLead,
+} from "@/types";
 
 export interface ServerGroundsState {
   facilities: Map<string, Facility>;
   bookings: Map<string, BookingRecord>;
   reviews: Map<string, ReviewRecord>;
+  researchLeads: Map<string, VenueResearchLead>;
   processedPaymentKeys: Set<string>;
+  processedWebhooks: Set<string>;
   rateLimits: Map<string, number[]>;
 }
 
-const g = globalThis as unknown as { __openGroundsServerState?: ServerGroundsState };
+const g = globalThis as unknown as { __openGroundsServerStateV2?: ServerGroundsState };
 
 function getRazorpaySecret(): string {
   return process.env.RAZORPAY_KEY_SECRET || "opengrounds_test_secret_not_for_prod";
+}
+
+function getRazorpayWebhookSecret(): string {
+  return process.env.RAZORPAY_WEBHOOK_SECRET || "opengrounds_webhook_secret_not_for_prod";
 }
 
 function initState(): ServerGroundsState {
@@ -26,19 +38,35 @@ function initState(): ServerGroundsState {
     facilities: new Map(SEED_FACILITIES.map((f) => [f.id, { ...f }])),
     bookings: new Map(SEED_BOOKINGS.map((b) => [b.id, { ...b }])),
     reviews: new Map(SEED_REVIEWS.map((r) => [r.id, { ...r }])),
+    researchLeads: new Map(SEED_RESEARCH_LEADS.map((l) => [l.id, { ...l }])),
     processedPaymentKeys: new Set(SEED_BOOKINGS.map((b) => b.paymentIdempotencyKey)),
+    processedWebhooks: new Set(),
     rateLimits: new Map(),
   };
 }
 
 export function getServerGroundsState(): ServerGroundsState {
-  if (!g.__openGroundsServerState) {
-    g.__openGroundsServerState = initState();
+  if (!g.__openGroundsServerStateV2) {
+    g.__openGroundsServerStateV2 = initState();
   }
-  return g.__openGroundsServerState;
+  return g.__openGroundsServerStateV2;
 }
 
-export function checkRateLimit(key: string, max = 45, windowMs = 60_000): boolean {
+export function expireAbandonedHolds() {
+  const s = getServerGroundsState();
+  const now = Date.now();
+  for (const b of s.bookings.values()) {
+    if (
+      (b.status === "held" || b.status === "awaiting_payment") &&
+      b.holdExpiresAt &&
+      new Date(b.holdExpiresAt).getTime() <= now
+    ) {
+      b.status = "expired";
+    }
+  }
+}
+
+export function checkRateLimit(key: string, max = 50, windowMs = 60_000): boolean {
   const s = getServerGroundsState();
   const now = Date.now();
   const prev = (s.rateLimits.get(key) || []).filter((ts) => now - ts < windowMs);
@@ -51,10 +79,17 @@ export function checkRateLimit(key: string, max = 45, windowMs = 60_000): boolea
   return true;
 }
 
-export function signBookingPayment(bookingId: string, paymentRef: string): string {
+export function signBookingPayment(orderId: string, paymentId: string): string {
   return crypto
     .createHmac("sha256", getRazorpaySecret())
-    .update(`${bookingId}|${paymentRef}`)
+    .update(`${orderId}|${paymentId}`)
+    .digest("hex");
+}
+
+export function signRazorpayWebhook(rawBody: string): string {
+  return crypto
+    .createHmac("sha256", getRazorpayWebhookSecret())
+    .update(rawBody)
     .digest("hex");
 }
 
@@ -64,18 +99,13 @@ export function isSlotConflict(
   startHour: number,
   durationHours: number
 ): boolean {
+  expireAbandonedHolds();
   const s = getServerGroundsState();
-  const now = Date.now();
   const reqEnd = startHour + durationHours;
 
   for (const b of s.bookings.values()) {
     if (b.facilityId !== facilityId || b.bookingDate !== bookingDate) continue;
-    if (b.status === "Cancelled" || b.status === "Refunded") continue;
-    if (
-      b.status === "Pending payment" &&
-      b.holdExpiresAt &&
-      new Date(b.holdExpiresAt).getTime() < now
-    ) {
+    if (b.status === "cancelled" || b.status === "refunded" || b.status === "rejected" || b.status === "expired") {
       continue;
     }
     const bEnd = b.startHour + b.durationHours;
@@ -102,7 +132,7 @@ export function isDuringRestrictedOrBlocked(
   if (startHour < facility.restrictedEndHour && endHour > facility.restrictedStartHour) {
     return {
       blocked: true,
-      reason: `Public bookings are not permitted during restricted school hours (${facility.restrictedStartHour}:00–${facility.restrictedEndHour}:00).`,
+      reason: `Public access blocked during restricted school hours (${facility.restrictedStartHour}:00–${facility.restrictedEndHour}:00).`,
     };
   }
   return { blocked: false };

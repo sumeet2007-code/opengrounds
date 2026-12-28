@@ -10,7 +10,14 @@ export default function OwnerReportsPage() {
   const data = state.facilities.map((f) => {
     const grossRs =
       state.bookings
-        .filter((b) => b.facilityId === f.id && b.status !== "Cancelled")
+        .filter(
+          (b) =>
+            b.facilityId === f.id &&
+            b.status !== "cancelled" &&
+            b.status !== "refunded" &&
+            b.status !== "rejected" &&
+            b.status !== "expired"
+        )
         .reduce((a, b) => a + b.ownerSharePaise, 0) / 100;
     return { name: f.sport, OwnerShareINR: grossRs };
   });

@@ -6,13 +6,15 @@ import { formatHourSlot, formatPaiseINR } from "@/lib/money";
 import type { BookingStatus } from "@/types";
 
 const STATUSES: BookingStatus[] = [
-  "Pending payment",
-  "Confirmed",
-  "Completed",
-  "Cancelled",
-  "Refund pending",
-  "Refunded",
-  "Disputed",
+  "pending",
+  "held",
+  "awaiting_payment",
+  "confirmed",
+  "rejected",
+  "cancelled",
+  "expired",
+  "completed",
+  "refunded",
 ];
 
 export default function OwnerBookingsPage() {
@@ -40,7 +42,7 @@ export default function OwnerBookingsPage() {
               <select
                 value={b.status}
                 onChange={(e) => updateBookingStatusByOwner(b.id, e.target.value as BookingStatus)}
-                className="rounded-xl border border-[#84CC16]/40 bg-[#071021] px-3 py-1.5 text-white"
+                className="rounded-xl border border-[#84CC16]/40 bg-[#071021] px-3 py-1.5 text-white uppercase"
               >
                 {STATUSES.map((st) => (
                   <option key={st} value={st}>{st}</option>

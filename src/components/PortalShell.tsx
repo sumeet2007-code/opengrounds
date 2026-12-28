@@ -28,6 +28,7 @@ export const OWNER_NAV = [
 
 export const ADMIN_NAV = [
   { href: "/admin", label: "Overview" },
+  { href: "/admin/research", label: "Research Leads" },
   { href: "/admin/users", label: "Users" },
   { href: "/admin/institutions", label: "Institutions" },
   { href: "/admin/verification", label: "Verification" },

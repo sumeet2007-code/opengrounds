@@ -10,7 +10,8 @@ export async function POST(req: NextRequest) {
 
     const candidates = Array.from(state.facilities.values()).filter(
       (f) =>
-        f.approvalStatus === "approved" &&
+        f.verificationStatus === "verified" &&
+        f.bookingEnabled &&
         f.capacity >= groupSize &&
         (!sport || f.sport.toLowerCase() === String(sport).toLowerCase())
     );
@@ -37,7 +38,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       source: "live-inventory-heuristic",
       date: targetDate,
-      note: "Based strictly on currently approved demo facility records and non-conflicting slots.",
+      note: "Recommendations computed strictly from verified, booking-enabled facilities.",
       recommendations,
     });
   } catch {

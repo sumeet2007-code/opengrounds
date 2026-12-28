@@ -11,14 +11,14 @@ export async function POST(req: NextRequest) {
       authorId,
       authorName,
       overallRating,
+      facilityQuality,
       cleanliness,
-      surfaceQuality,
-      amenitiesRating,
-      staffExperience,
-      feedback,
+      safety,
+      management,
+      writtenReview,
     } = body ?? {};
 
-    if (!bookingId || !authorId || !feedback) {
+    if (!bookingId || !authorId || !writtenReview) {
       return NextResponse.json({ error: "Missing required review fields" }, { status: 400 });
     }
 
@@ -27,20 +27,15 @@ export async function POST(req: NextRequest) {
     if (!booking) {
       return NextResponse.json({ error: "Booking not found" }, { status: 404 });
     }
-    if (booking.status !== "Completed") {
+    if (booking.status !== "completed") {
       return NextResponse.json(
-        { error: "Forbidden: reviews can only be submitted after a Completed booking." },
+        { error: "Forbidden: reviews require a completed booking." },
         { status: 403 }
       );
     }
-    const alreadyReviewed = Array.from(state.reviews.values()).some(
-      (r) => r.bookingId === bookingId
-    );
+    const alreadyReviewed = Array.from(state.reviews.values()).some((r) => r.bookingId === bookingId);
     if (alreadyReviewed) {
-      return NextResponse.json(
-        { error: "Review already exists for this booking." },
-        { status: 409 }
-      );
+      return NextResponse.json({ error: "Review already submitted" }, { status: 409 });
     }
 
     const review: ReviewRecord = {
@@ -50,11 +45,12 @@ export async function POST(req: NextRequest) {
       authorId,
       authorName: authorName || "Verified Player",
       overallRating: Number(overallRating) || 5,
+      facilityQuality: Number(facilityQuality) || 5,
       cleanliness: Number(cleanliness) || 5,
-      surfaceQuality: Number(surfaceQuality) || 5,
-      amenitiesRating: Number(amenitiesRating) || 5,
-      staffExperience: Number(staffExperience) || 5,
-      feedback: String(feedback).trim(),
+      safety: Number(safety) || 5,
+      management: Number(management) || 5,
+      writtenReview: String(writtenReview).trim(),
+      isModerated: false,
       createdAt: new Date().toISOString(),
     };
 

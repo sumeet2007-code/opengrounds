@@ -8,8 +8,8 @@ export default function AdminDashboardPage() {
   const { state } = useOpenGrounds();
 
   const pendingVerif = state.institutions.filter((i) => i.verificationStatus === "pending").length;
-  const completedCount = state.bookings.filter((b) => b.status === "Completed").length;
-  const cancelledCount = state.bookings.filter((b) => b.status === "Cancelled" || b.status === "Refunded").length;
+  const completedCount = state.bookings.filter((b) => b.status === "completed").length;
+  const cancelledCount = state.bookings.filter((b) => b.status === "cancelled" || b.status === "refunded").length;
   const grossPaise = state.bookings.reduce((a, b) => a + b.grossAmountPaise, 0);
   const commissionPaise = state.bookings.reduce((a, b) => a + b.commissionPaise, 0);
   const ownerPaise = state.bookings.reduce((a, b) => a + b.ownerSharePaise, 0);
@@ -30,8 +30,10 @@ export default function AdminDashboardPage() {
             </p>
           </div>
           <div className="rounded-2xl border border-[#1C2D4F] bg-[#0D1A33] p-4">
-            <p className="text-[11px] uppercase text-slate-400">Pending Verifications</p>
-            <p className="mt-1 text-xl font-bold text-amber-300 tabular-nums">{pendingVerif}</p>
+            <p className="text-[11px] uppercase text-slate-400">Pending Verifications / Leads</p>
+            <p className="mt-1 text-xl font-bold text-amber-300 tabular-nums">
+              {pendingVerif} / {state.researchLeads.length}
+            </p>
           </div>
           <div className="rounded-2xl border border-[#1C2D4F] bg-[#0D1A33] p-4">
             <p className="text-[11px] uppercase text-slate-400">Bookings (Comp / Canc)</p>

@@ -3,9 +3,10 @@
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import { useOpenGrounds } from "@/lib/store";
-import { computePerPersonPaise, formatHourSlot, formatPaiseINR } from "@/lib/money";
+import { AhmedabadMap } from "@/components/AhmedabadMap";
+import { formatHourSlot, formatPaiseINR } from "@/lib/money";
 import { todayPlusDays } from "@/data/seedData";
-import { ShieldCheck, Lock, Users, Star, AlertCircle } from "lucide-react";
+import { ShieldCheck, Lock, Users, Star, AlertCircle, Navigation } from "lucide-react";
 
 export default function FacilityDetailPage() {
   const params = useParams<{ id: string }>();
@@ -21,7 +22,7 @@ export default function FacilityDetailPage() {
   const [selectedHour, setSelectedHour] = useState<number>(18);
   const [durationHours, setDurationHours] = useState<number>(1);
   const [isGroup, setIsGroup] = useState(false);
-  const [groupSize, setGroupSize] = useState("15");
+  const [maxPlayers, setMaxPlayers] = useState(String(Math.min(15, facility.capacity)));
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -38,8 +39,10 @@ export default function FacilityDetailPage() {
       (b) =>
         b.facilityId === facility.id &&
         b.bookingDate === bookingDate &&
-        b.status !== "Cancelled" &&
-        b.status !== "Refunded" &&
+        b.status !== "cancelled" &&
+        b.status !== "refunded" &&
+        b.status !== "rejected" &&
+        b.status !== "expired" &&
         h >= b.startHour &&
         h < b.startHour + b.durationHours
     );
@@ -49,7 +52,6 @@ export default function FacilityDetailPage() {
   const day = new Date(bookingDate).getDay();
   const unitPaise = day === 0 || day === 6 ? facility.weekendPricePaise : facility.hourlyPricePaise;
   const totalPaise = unitPaise * durationHours;
-  const perPerson = computePerPersonPaise(totalPaise, Number(groupSize) || 1);
 
   async function handleConfirm(e: React.FormEvent) {
     e.preventDefault();
@@ -61,7 +63,7 @@ export default function FacilityDetailPage() {
       startHour: selectedHour,
       durationHours,
       isGroupBooking: isGroup,
-      groupSize: Number(groupSize) || 10,
+      maxPlayers: Number(maxPlayers) || 10,
     });
     setSubmitting(false);
     if (!res.ok) {
@@ -76,7 +78,7 @@ export default function FacilityDetailPage() {
       <div className="rounded-2xl border border-[#1C2D4F] bg-[#0D1A33] p-6 sm:p-8 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <span className="rounded-full border border-[#84CC16]/40 bg-[#84CC16]/10 px-3 py-1 text-[11px] font-semibold uppercase text-[#A3E635]">
-            DEMO LISTING · {facility.sport} · {facility.indoorOutdoor}
+            DEMO LISTING · {facility.sport} · {facility.facilityType}
           </span>
           <span className="inline-flex items-center gap-1.5 text-xs text-[#A3E635]">
             <ShieldCheck className="h-4 w-4" />
@@ -84,8 +86,22 @@ export default function FacilityDetailPage() {
           </span>
         </div>
 
-        <h1 className="text-3xl font-bold text-white">{facility.name}</h1>
-        <p className="text-sm text-slate-300">{facility.address}</p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h1 className="text-3xl font-bold text-white">{facility.name}</h1>
+            <p className="text-sm text-slate-300 mt-1">
+              {facility.address} ({facility.latitude.toFixed(4)}, {facility.longitude.toFixed(4)})
+            </p>
+          </div>
+          <a
+            href={`https://www.google.com/maps/dir/?api=1&destination=${facility.latitude},${facility.longitude}`}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#1C2D4F] bg-[#071021] px-4 py-2 text-xs font-semibold text-white"
+          >
+            <Navigation className="h-3.5 w-3.5 text-[#84CC16]" /> Google Maps Directions
+          </a>
+        </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs pt-2">
           <div className="rounded-xl border border-[#1C2D4F] bg-[#071021] p-3">
@@ -93,8 +109,8 @@ export default function FacilityDetailPage() {
             <p className="mt-1 text-base font-bold text-white">{formatPaiseINR(facility.hourlyPricePaise)}</p>
           </div>
           <div className="rounded-xl border border-[#1C2D4F] bg-[#071021] p-3">
-            <p className="text-slate-400">Surface</p>
-            <p className="mt-1 font-semibold text-white">{facility.surfaceType}</p>
+            <p className="text-slate-400">Surface & Class</p>
+            <p className="mt-1 font-semibold text-white">{facility.surfaceType} ({facility.indoorOutdoor})</p>
           </div>
           <div className="rounded-xl border border-[#1C2D4F] bg-[#071021] p-3">
             <p className="text-slate-400">Capacity</p>
@@ -156,20 +172,29 @@ export default function FacilityDetailPage() {
             </div>
           </div>
 
-          <div className="rounded-2xl border border-[#1C2D4F] bg-[#0D1A33] p-6 space-y-3 text-xs">
-            <h2 className="text-sm font-semibold text-white">Rules, Access & Cancellation Policy</h2>
+          <AhmedabadMap
+            facilities={[facility]}
+            focusLat={facility.latitude}
+            focusLng={facility.longitude}
+            focusZoom={14}
+            heightClass="h-64"
+          />
+
+          <div className="rounded-2xl border border-[#1C2D4F] bg-[#0D1A33] p-6 space-y-2 text-xs">
+            <h2 className="text-sm font-semibold text-white">Rules, Safety & Cancellation Policy</h2>
             <p className="text-slate-300">{facility.rules}</p>
-            <p className="text-slate-400">Visitor Policy: {institution?.visitorRules}</p>
+            <p className="text-slate-400">Safety: {facility.safetyInfo}</p>
+            <p className="text-slate-400">Visitor Entry: {institution?.visitorRules}</p>
             <p className="text-slate-400">Cancellation: {facility.cancellationPolicy}</p>
           </div>
 
           <div className="rounded-2xl border border-[#1C2D4F] bg-[#0D1A33] p-6 space-y-3">
             <h2 className="text-sm font-semibold text-white">
-              Verified Reviews ({reviews.length})
+              Verified Reviews from Completed Bookings ({reviews.length})
             </h2>
             {reviews.length === 0 ? (
               <p className="text-xs text-slate-400">
-                No completed-booking reviews yet (fake reviews are never fabricated).
+                No completed-booking reviews yet.
               </p>
             ) : (
               reviews.map((r) => (
@@ -180,7 +205,7 @@ export default function FacilityDetailPage() {
                       <Star className="h-3.5 w-3.5 fill-current" /> {r.overallRating}/5
                     </span>
                   </div>
-                  <p className="text-slate-300">{r.feedback}</p>
+                  <p className="text-slate-300">{r.writtenReview}</p>
                 </div>
               ))
             )}
@@ -189,7 +214,7 @@ export default function FacilityDetailPage() {
 
         <div className="lg:col-span-5">
           <form onSubmit={handleConfirm} className="rounded-2xl border border-[#1C2D4F] bg-[#0D1A33] p-6 space-y-4 sticky top-24">
-            <h2 className="text-base font-semibold text-white">Confirm Slot Booking</h2>
+            <h2 className="text-base font-semibold text-white">Reserve Time Slot (Razorpay Test Mode)</h2>
 
             <div className="text-xs space-y-2 rounded-xl border border-[#1C2D4F] bg-[#071021] p-4">
               <div className="flex justify-between"><span className="text-slate-400">Date</span><strong className="text-white">{bookingDate}</strong></div>
@@ -202,7 +227,7 @@ export default function FacilityDetailPage() {
                 </select>
               </div>
               <div className="flex justify-between pt-2 border-t border-[#1C2D4F]">
-                <span className="text-slate-300">Total (Simulated Payment)</span>
+                <span className="text-slate-300">Organiser Reservation Total</span>
                 <strong className="text-lg text-white tabular-nums">{formatPaiseINR(totalPaise)}</strong>
               </div>
             </div>
@@ -210,14 +235,14 @@ export default function FacilityDetailPage() {
             <div className="rounded-xl border border-[#1C2D4F] bg-[#071021] p-4 space-y-3 text-xs">
               <label className="flex items-center gap-2 font-semibold text-white">
                 <input type="checkbox" checked={isGroup} onChange={(e) => setIsGroup(e.target.checked)} />
-                <Users className="h-4 w-4 text-[#84CC16]" /> Organise as a Group Booking
+                <Users className="h-4 w-4 text-[#84CC16]" /> Organise Group Game
               </label>
               {isGroup && (
-                <div className="space-y-2">
-                  <label className="block text-slate-400">Group Size (Players)</label>
-                  <input type="number" min={2} max={30} value={groupSize} onChange={(e) => setGroupSize(e.target.value)} className="w-full rounded-lg border border-[#1C2D4F] bg-[#0D1A33] px-3 py-1.5 text-white" />
-                  <p className="text-[#A3E635]">
-                    Approx. manual split: <strong>{formatPaiseINR(perPerson, true)} / person</strong>
+                <div className="space-y-1.5">
+                  <label className="block text-slate-400">Max Players (Facility Cap: {facility.capacity})</label>
+                  <input type="number" min={2} max={facility.capacity} value={maxPlayers} onChange={(e) => setMaxPlayers(e.target.value)} className="w-full rounded-lg border border-[#1C2D4F] bg-[#0D1A33] px-3 py-1.5 text-white" />
+                  <p className="text-slate-400 text-[11px]">
+                    MVP Policy: Organiser pays for the reservation upfront and invites players via shareable link without P2P payment splitting.
                   </p>
                 </div>
               )}
@@ -232,15 +257,19 @@ export default function FacilityDetailPage() {
 
             <button
               type="submit"
-              disabled={submitting}
-              className="w-full rounded-xl bg-[#84CC16] py-3 text-sm font-semibold text-[#071021] hover:bg-[#A3E635]"
+              disabled={submitting || !facility.bookingEnabled}
+              className="w-full rounded-xl bg-[#84CC16] py-3 text-sm font-semibold text-[#071021] hover:bg-[#A3E635] disabled:opacity-50"
             >
-              {submitting ? "Checking Slot Conflict..." : "Confirm Demo Booking"}
+              {!facility.bookingEnabled
+                ? "Awaiting Admin Verification"
+                : submitting
+                  ? "Verifying Hold & Slot..."
+                  : "Confirm Booking (Test Mode)"}
             </button>
 
             <p className="text-[11px] text-slate-400 flex items-center gap-1.5">
               <Lock className="h-3.5 w-3.5 text-[#84CC16]" />
-              Simulated payment mode: no real money or card numbers collected.
+              Server-verified Razorpay Test Mode; no real funds are moved.
             </p>
           </form>
         </div>

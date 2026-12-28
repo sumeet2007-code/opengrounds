@@ -14,9 +14,13 @@ export default function AdminFacilitiesPage() {
           <div key={f.id} className="rounded-2xl border border-[#1C2D4F] bg-[#0D1A33] p-4 text-xs flex justify-between items-center">
             <div>
               <h3 className="text-sm font-semibold text-white">{f.name}</h3>
-              <p className="text-slate-400">{f.sport} · {f.locality} · {formatPaiseINR(f.hourlyPricePaise)}/hr</p>
+              <p className="text-slate-400">
+                {f.sport} · {f.locality} ({f.latitude.toFixed(4)}, {f.longitude.toFixed(4)}) · {formatPaiseINR(f.hourlyPricePaise)}/hr
+              </p>
             </div>
-            <span className="uppercase text-[#84CC16] font-semibold">{f.approvalStatus}</span>
+            <span className="uppercase text-[#84CC16] font-semibold">
+              {f.verificationStatus} · booking:{String(f.bookingEnabled)}
+            </span>
           </div>
         ))}
       </div>

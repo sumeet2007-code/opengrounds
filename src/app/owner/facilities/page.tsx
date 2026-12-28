@@ -4,12 +4,13 @@ import { useState } from "react";
 import { PortalShell, OWNER_NAV } from "@/components/PortalShell";
 import { useOpenGrounds } from "@/lib/store";
 import { formatPaiseINR } from "@/lib/money";
-import type { SportCategory } from "@/types";
+import type { FacilityType, SportCategory } from "@/types";
 
 export default function OwnerFacilitiesPage() {
   const { state, addFacilityByOwner } = useOpenGrounds();
   const [name, setName] = useState("");
   const [sport, setSport] = useState<SportCategory>("Tennis");
+  const [facilityType, setFacilityType] = useState<FacilityType>("Tennis court");
   const [locality, setLocality] = useState("Navrangpura");
   const [priceRs, setPriceRs] = useState("800");
   const [restrictedStart, setRestrictedStart] = useState("8");
@@ -32,7 +33,7 @@ export default function OwnerFacilitiesPage() {
               addFacilityByOwner({
                 name,
                 sport,
-                facilityType: `${sport} Court`,
+                facilityType,
                 indoorOutdoor: "Outdoor",
                 surfaceType: "Synthetic Hardcourt",
                 capacity: 8,
@@ -52,6 +53,16 @@ export default function OwnerFacilitiesPage() {
               <option value="Cricket">Cricket</option>
               <option value="Basketball">Basketball</option>
               <option value="Badminton">Badminton</option>
+              <option value="Pickleball">Pickleball</option>
+            </select>
+            <select value={facilityType} onChange={(e) => setFacilityType(e.target.value as FacilityType)} className="w-full rounded-xl border border-[#1C2D4F] bg-[#071021] px-3 py-2 text-white">
+              <option value="Tennis court">Tennis court</option>
+              <option value="Full football ground">Full football ground</option>
+              <option value="Turf ground">Turf ground</option>
+              <option value="Cricket ground">Cricket ground</option>
+              <option value="Basketball court">Basketball court</option>
+              <option value="Badminton court">Badminton court</option>
+              <option value="Indoor sports hall">Indoor sports hall</option>
             </select>
             <input placeholder="Locality" value={locality} onChange={(e) => setLocality(e.target.value)} className="w-full rounded-xl border border-[#1C2D4F] bg-[#071021] px-3 py-2 text-white" />
             <input type="number" placeholder="Hourly Price (INR)" value={priceRs} onChange={(e) => setPriceRs(e.target.value)} className="w-full rounded-xl border border-[#1C2D4F] bg-[#071021] px-3 py-2 text-white" />
@@ -71,10 +82,12 @@ export default function OwnerFacilitiesPage() {
               <div>
                 <h3 className="text-sm font-semibold text-white">{f.name}</h3>
                 <p className="text-slate-400">
-                  {f.sport} · {formatPaiseINR(f.hourlyPricePaise)}/hr · Restricted {f.restrictedStartHour}:00–{f.restrictedEndHour}:00
+                  {f.sport} · {f.facilityType} · {formatPaiseINR(f.hourlyPricePaise)}/hr · Locked {f.restrictedStartHour}:00–{f.restrictedEndHour}:00
                 </p>
               </div>
-              <span className="uppercase font-semibold text-[#84CC16]">{f.approvalStatus}</span>
+              <span className="uppercase font-semibold text-[#84CC16]">
+                {f.verificationStatus} {f.bookingEnabled ? "(Live)" : "(Locked)"}
+              </span>
             </div>
           ))}
         </div>

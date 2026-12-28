@@ -28,7 +28,7 @@ export default function AdminBookingsPage() {
                   <td className="py-3 pr-4 font-mono text-slate-300">{b.id}</td>
                   <td className="py-3 pr-4 text-white">{fac?.name}</td>
                   <td className="py-3 pr-4 text-slate-300">{b.bookingDate} · {formatHourSlot(b.startHour)}</td>
-                  <td className="py-3 pr-4 text-[#84CC16]">{b.status}</td>
+                  <td className="py-3 pr-4 uppercase text-[#84CC16]">{b.status}</td>
                   <td className="py-3 text-right font-semibold text-white">{formatPaiseINR(b.grossAmountPaise)}</td>
                 </tr>
               );

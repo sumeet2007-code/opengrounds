@@ -13,7 +13,7 @@ import type { BookingRecord } from "@/types";
 export async function POST(req: NextRequest) {
   try {
     const ip = req.headers.get("x-forwarded-for") || "local";
-    if (!checkRateLimit(`booking:${ip}`, 40, 60_000)) {
+    if (!checkRateLimit(`booking:${ip}`, 50, 60_000)) {
       return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
     }
 
@@ -25,8 +25,10 @@ export async function POST(req: NextRequest) {
       startHour,
       durationHours = 1,
       isGroupBooking = false,
-      groupSize = 1,
+      maxPlayers = 1,
       idempotencyKey,
+      simulateHoldOnly = false,
+      holdMinutes = 5,
     } = body ?? {};
 
     if (!facilityId || !customerId || !bookingDate || typeof startHour !== "number" || !idempotencyKey) {
@@ -45,9 +47,9 @@ export async function POST(req: NextRequest) {
     if (!facility) {
       return NextResponse.json({ error: "Facility not found" }, { status: 404 });
     }
-    if (facility.approvalStatus !== "approved") {
+    if (facility.verificationStatus !== "verified" || !facility.bookingEnabled) {
       return NextResponse.json(
-        { error: "Facility is not yet approved by platform administrator" },
+        { error: "Forbidden: unverified or disabled facility cannot accept bookings." },
         { status: 403 }
       );
     }
@@ -59,14 +61,18 @@ export async function POST(req: NextRequest) {
 
     if (isSlotConflict(facilityId, bookingDate, startHour, durationHours)) {
       return NextResponse.json(
-        { error: "Slot conflict: another active hold or confirmed booking already occupies this time." },
+        { error: "Slot conflict: overlapping active hold or confirmed booking exists." },
         { status: 409 }
       );
     }
 
     const split = computeBookingPrice(facility, bookingDate, durationHours);
     const id = `bkg_${crypto.randomBytes(5).toString("hex")}`;
-    const paymentRef = `pay_sim_${crypto.randomBytes(5).toString("hex")}`;
+    const orderId = `order_test_${crypto.randomBytes(5).toString("hex")}`;
+    const paymentId = `pay_test_${crypto.randomBytes(5).toString("hex")}`;
+    const clampedMax = isGroupBooking
+      ? Math.min(facility.capacity, Math.max(2, Number(maxPlayers) || 10))
+      : 1;
 
     const booking: BookingRecord = {
       id,
@@ -79,14 +85,16 @@ export async function POST(req: NextRequest) {
       commissionPaise: split.commissionPaise,
       ownerSharePaise: split.ownerSharePaise,
       isGroupBooking: Boolean(isGroupBooking),
-      groupSize: isGroupBooking ? Math.max(2, groupSize) : 1,
+      maxPlayers: clampedMax,
       inviteCode: isGroupBooking ? `OG-${crypto.randomBytes(3).toString("hex").toUpperCase()}` : undefined,
       participants: [],
       paymentIdempotencyKey: idempotencyKey,
-      paymentMode: "simulated",
-      paymentVerified: true,
-      holdExpiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
-      status: facility.manualApprovalRequired ? "Pending payment" : "Confirmed",
+      paymentProvider: "razorpay_test",
+      razorpayOrderId: orderId,
+      razorpayPaymentId: simulateHoldOnly ? undefined : paymentId,
+      paymentVerified: !simulateHoldOnly,
+      holdExpiresAt: new Date(Date.now() + holdMinutes * 60_000).toISOString(),
+      status: simulateHoldOnly ? "held" : facility.manualApprovalRequired ? "pending" : "confirmed",
       createdAt: new Date().toISOString(),
     };
 
@@ -99,8 +107,9 @@ export async function POST(req: NextRequest) {
       commissionBreakdown: split,
       testPaymentVerifyPreview: {
         bookingId: booking.id,
-        paymentRef,
-        signature: signBookingPayment(booking.id, paymentRef),
+        orderId,
+        paymentId,
+        signature: signBookingPayment(orderId, paymentId),
       },
     });
   } catch {

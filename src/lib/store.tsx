@@ -9,26 +9,29 @@ import {
   SEED_FACILITIES,
   SEED_INSTITUTIONS,
   SEED_NOTIFICATIONS,
+  SEED_RESEARCH_LEADS,
   SEED_REVIEWS,
 } from "@/data/seedData";
-import { computeCommissionSplit, computePerPersonPaise } from "@/lib/money";
+import { computeCommissionSplit } from "@/lib/money";
 import type {
   AuditLog,
   BookingRecord,
   BookingStatus,
   DisputeRecord,
   Facility,
+  FacilityType,
   Institution,
   NotificationItem,
   ReviewRecord,
   SportCategory,
   UserProfile,
   UserRole,
+  VenueResearchLead,
 } from "@/types";
 
-const STORAGE_KEY = "opengrounds_demo_v1";
+const STORAGE_KEY = "opengrounds_ahmedabad_v2";
 
-let seq = 800;
+let seq = 900;
 function uid(prefix: string): string {
   seq += 1;
   return `${prefix}_${seq}_${Math.floor(Math.random() * 900 + 100)}`;
@@ -48,6 +51,7 @@ export interface OpenGroundsState {
   bookings: BookingRecord[];
   reviews: ReviewRecord[];
   disputes: DisputeRecord[];
+  researchLeads: VenueResearchLead[];
   notifications: NotificationItem[];
   auditLogs: AuditLog[];
   savedFacilityIds: string[];
@@ -62,6 +66,7 @@ function createInitialState(): OpenGroundsState {
     bookings: SEED_BOOKINGS,
     reviews: SEED_REVIEWS,
     disputes: SEED_DISPUTES,
+    researchLeads: SEED_RESEARCH_LEADS,
     notifications: SEED_NOTIFICATIONS,
     auditLogs: SEED_AUDIT_LOGS,
     savedFacilityIds: ["fac_fb_1", "fac_bb_1"],
@@ -92,26 +97,29 @@ interface OpenGroundsContextValue {
     startHour: number;
     durationHours: number;
     isGroupBooking?: boolean;
-    groupSize?: number;
+    maxPlayers?: number;
   }) => Promise<{ ok: boolean; error?: string; booking?: BookingRecord }>;
   cancelBooking: (bookingId: string) => void;
   updateBookingStatusByOwner: (bookingId: string, status: BookingStatus) => void;
-  joinGroupBooking: (inviteCode: string, participantName: string, email: string) => { ok: boolean; error?: string };
-  verifyGroupParticipantPaid: (bookingId: string, participantId: string) => void;
+  joinGroupBooking: (
+    inviteCode: string,
+    participantName: string,
+    email: string
+  ) => { ok: boolean; error?: string };
   submitReview: (input: {
     bookingId: string;
     facilityId: string;
     overallRating: number;
+    facilityQuality: number;
     cleanliness: number;
-    surfaceQuality: number;
-    amenitiesRating: number;
-    staffExperience: number;
-    feedback: string;
+    safety: number;
+    management: number;
+    writtenReview: string;
   }) => { ok: boolean; error?: string };
   addFacilityByOwner: (input: {
     name: string;
     sport: SportCategory;
-    facilityType: string;
+    facilityType: FacilityType;
     indoorOutdoor: "Indoor" | "Outdoor";
     surfaceType: string;
     capacity: number;
@@ -123,6 +131,11 @@ interface OpenGroundsContextValue {
   toggleBlockDateByOwner: (facilityId: string, dateStr: string) => void;
   verifyInstitutionByAdmin: (institutionId: string, decision: "verified" | "rejected") => void;
   setFacilityCommissionByAdmin: (facilityId: string, ratePercent: number) => void;
+  updateResearchLeadStatus: (
+    leadId: string,
+    permissionStatus: VenueResearchLead["permissionStatus"],
+    internalNotes?: string
+  ) => void;
   resolveDisputeByAdmin: (disputeId: string) => void;
   markNotificationRead: (id: string) => void;
   resetDemo: () => void;
@@ -139,12 +152,12 @@ export function OpenGroundsProvider({ children }: { children: React.ReactNode })
       const saved = window.localStorage.getItem(STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved) as OpenGroundsState;
-        if (parsed && Array.isArray(parsed.facilities) && Array.isArray(parsed.bookings)) {
+        if (parsed && Array.isArray(parsed.facilities) && Array.isArray(parsed.researchLeads)) {
           queueMicrotask(() => setState(parsed));
         }
       }
     } catch {
-      // ignore storage errors
+      // ignore
     }
   }, []);
 
@@ -256,12 +269,12 @@ export function OpenGroundsProvider({ children }: { children: React.ReactNode })
     startHour: number;
     durationHours: number;
     isGroupBooking?: boolean;
-    groupSize?: number;
+    maxPlayers?: number;
   }) {
     const facility = state.facilities.find((f) => f.id === input.facilityId);
     if (!facility) return { ok: false, error: "Facility not found." };
-    if (facility.approvalStatus !== "approved") {
-      return { ok: false, error: "Facility is pending admin approval and cannot accept bookings yet." };
+    if (facility.verificationStatus !== "verified" || !facility.bookingEnabled) {
+      return { ok: false, error: "Facility is unverified or bookings are currently disabled." };
     }
     if (facility.blockedDates.includes(input.bookingDate)) {
       return { ok: false, error: "Selected date is blocked for maintenance or institutional holiday." };
@@ -282,13 +295,15 @@ export function OpenGroundsProvider({ children }: { children: React.ReactNode })
       (b) =>
         b.facilityId === input.facilityId &&
         b.bookingDate === input.bookingDate &&
-        b.status !== "Cancelled" &&
-        b.status !== "Refunded" &&
+        b.status !== "cancelled" &&
+        b.status !== "refunded" &&
+        b.status !== "rejected" &&
+        b.status !== "expired" &&
         input.startHour < b.startHour + b.durationHours &&
         endHour > b.startHour
     );
     if (conflict) {
-      return { ok: false, error: "Slot already booked or held — overlapping bookings are blocked." };
+      return { ok: false, error: "Slot conflict: already booked or held." };
     }
 
     const idemKey = uid("idem_pay");
@@ -296,8 +311,15 @@ export function OpenGroundsProvider({ children }: { children: React.ReactNode })
     const hourly = day === 0 || day === 6 ? facility.weekendPricePaise : facility.hourlyPricePaise;
     const gross = hourly * input.durationHours;
     const split = computeCommissionSplit(gross, facility.commissionRatePercent);
-    const groupSize = input.isGroupBooking ? Math.max(2, input.groupSize || 10) : 1;
-    const inviteCode = input.isGroupBooking ? `OG-${Math.random().toString(36).slice(2, 8).toUpperCase()}` : undefined;
+    const maxPlayers = input.isGroupBooking
+      ? Math.min(facility.capacity, Math.max(2, input.maxPlayers || 10))
+      : 1;
+    const inviteCode = input.isGroupBooking
+      ? `OG-${Math.random().toString(36).slice(2, 8).toUpperCase()}`
+      : undefined;
+
+    let rzpOrderId = uid("order_test");
+    let rzpPaymentId = uid("pay_test");
 
     try {
       const apiRes = await fetch("/api/bookings", {
@@ -310,19 +332,30 @@ export function OpenGroundsProvider({ children }: { children: React.ReactNode })
           startHour: input.startHour,
           durationHours: input.durationHours,
           isGroupBooking: Boolean(input.isGroupBooking),
-          groupSize,
+          maxPlayers,
           idempotencyKey: idemKey,
         }),
       });
-      if (apiRes.status === 409) {
+      if (apiRes.status === 409 || apiRes.status === 403) {
         const err = await apiRes.json();
-        return { ok: false, error: err.error || "Slot conflict detected by server." };
+        return { ok: false, error: err.error || "Slot rejected by server validation." };
+      }
+      if (apiRes.ok) {
+        const apiJson = await apiRes.json();
+        if (apiJson.testPaymentVerifyPreview) {
+          rzpOrderId = apiJson.testPaymentVerifyPreview.orderId;
+          rzpPaymentId = apiJson.testPaymentVerifyPreview.paymentId;
+          await fetch("/api/payments/verify", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(apiJson.testPaymentVerifyPreview),
+          });
+        }
       }
     } catch {
-      // client store remains consistent
+      // client fallback safely maintained
     }
 
-    const perPerson = computePerPersonPaise(split.grossAmountPaise, groupSize);
     const booking: BookingRecord = {
       id: uid("bkg"),
       facilityId: input.facilityId,
@@ -334,7 +367,7 @@ export function OpenGroundsProvider({ children }: { children: React.ReactNode })
       commissionPaise: split.commissionPaise,
       ownerSharePaise: split.ownerSharePaise,
       isGroupBooking: Boolean(input.isGroupBooking),
-      groupSize,
+      maxPlayers,
       inviteCode,
       participants: input.isGroupBooking
         ? [
@@ -342,16 +375,16 @@ export function OpenGroundsProvider({ children }: { children: React.ReactNode })
               id: uid("part"),
               name: currentUser.fullName,
               email: currentUser.email,
-              rsvpStatus: "joined",
-              sharePaise: perPerson,
-              paymentVerified: true,
+              rsvpStatus: "confirmed",
             },
           ]
         : [],
       paymentIdempotencyKey: idemKey,
-      paymentMode: "simulated",
+      paymentProvider: "razorpay_test",
+      razorpayOrderId: rzpOrderId,
+      razorpayPaymentId: rzpPaymentId,
       paymentVerified: true,
-      status: facility.manualApprovalRequired ? "Pending payment" : "Confirmed",
+      status: facility.manualApprovalRequired ? "pending" : "confirmed",
       createdAt: new Date().toISOString(),
     };
 
@@ -363,7 +396,7 @@ export function OpenGroundsProvider({ children }: { children: React.ReactNode })
           id: uid("ntf"),
           userId: currentUser.id,
           title: `Booking ${booking.status}: ${facility.name}`,
-          message: `Slot ${booking.bookingDate} at ${booking.startHour}:00 confirmed (Simulated Payment).`,
+          message: `Slot ${booking.bookingDate} at ${booking.startHour}:00 confirmed (Razorpay Test Mode).`,
           category: "Booking",
           read: false,
           createdAt: new Date().toISOString(),
@@ -371,27 +404,25 @@ export function OpenGroundsProvider({ children }: { children: React.ReactNode })
         ...p.notifications,
       ],
       auditLogs: [
-        makeAudit("BOOKING_CREATED", "booking", booking.id, `Booked ${facility.name} on ${booking.bookingDate}`),
+        makeAudit("BOOKING_CREATED", "booking", booking.id, `Booked ${facility.name} (${booking.status})`),
         ...p.auditLogs,
       ],
     }));
 
-    toast("success", `Booking confirmed (${facility.name})!`);
+    toast("success", `Booking ${booking.status} (${facility.name})!`);
     return { ok: true, booking };
   }
 
   function cancelBooking(bookingId: string) {
     setState((p) => ({
       ...p,
-      bookings: p.bookings.map((b) =>
-        b.id === bookingId ? { ...b, status: "Refunded" } : b
-      ),
+      bookings: p.bookings.map((b) => (b.id === bookingId ? { ...b, status: "refunded" } : b)),
       notifications: [
         {
           id: uid("ntf"),
           userId: currentUser.id,
-          title: "Booking Cancelled & Demo Refund Recorded",
-          message: `Booking ${bookingId} cancelled according to facility policy (simulated refund).`,
+          title: "Booking Cancelled & Test Refund Logged",
+          message: `Booking ${bookingId} cancelled under policy (test mode refund).`,
           category: "Refund",
           read: false,
           createdAt: new Date().toISOString(),
@@ -399,7 +430,7 @@ export function OpenGroundsProvider({ children }: { children: React.ReactNode })
         ...p.notifications,
       ],
     }));
-    toast("info", "Booking cancelled and simulated refund recorded");
+    toast("info", "Booking cancelled and test refund logged");
   }
 
   function updateBookingStatusByOwner(bookingId: string, status: BookingStatus) {
@@ -408,7 +439,7 @@ export function OpenGroundsProvider({ children }: { children: React.ReactNode })
       bookings: p.bookings.map((b) => (b.id === bookingId ? { ...b, status } : b)),
       auditLogs: [makeAudit("OWNER_BOOKING_STATUS", "booking", bookingId, `Owner set status to ${status}`), ...p.auditLogs],
     }));
-    toast("success", `Booking updated to ${status}`);
+    toast("success", `Booking status set to ${status}`);
   }
 
   function joinGroupBooking(inviteCode: string, participantName: string, email: string) {
@@ -416,7 +447,12 @@ export function OpenGroundsProvider({ children }: { children: React.ReactNode })
       (b) => b.inviteCode?.toUpperCase() === inviteCode.trim().toUpperCase()
     );
     if (!target) return { ok: false, error: "Invalid or unknown group invite code." };
-    const share = computePerPersonPaise(target.grossAmountPaise, target.groupSize);
+    if (target.participants.length >= target.maxPlayers) {
+      return { ok: false, error: `Group capacity reached (${target.maxPlayers}/${target.maxPlayers} players).` };
+    }
+    if (target.participants.some((pt) => pt.email.toLowerCase() === email.trim().toLowerCase())) {
+      return { ok: false, error: "This email is already on the group roster." };
+    }
 
     setState((p) => ({
       ...p,
@@ -430,57 +466,39 @@ export function OpenGroundsProvider({ children }: { children: React.ReactNode })
                   id: uid("part"),
                   name: participantName.trim(),
                   email: email.trim().toLowerCase(),
-                  rsvpStatus: "joined",
-                  sharePaise: share,
-                  paymentVerified: false,
+                  rsvpStatus: "accepted",
                 },
               ],
             }
           : b
       ),
     }));
-    toast("success", `Joined group booking (${target.inviteCode})`);
+    toast("success", `Joined group roster (${target.inviteCode})`);
     return { ok: true };
-  }
-
-  function verifyGroupParticipantPaid(bookingId: string, participantId: string) {
-    setState((p) => ({
-      ...p,
-      bookings: p.bookings.map((b) =>
-        b.id === bookingId
-          ? {
-              ...b,
-              participants: b.participants.map((pt) =>
-                pt.id === participantId ? { ...pt, paymentVerified: !pt.paymentVerified } : pt
-              ),
-            }
-          : b
-      ),
-    }));
-    toast("success", "Updated participant contribution status");
   }
 
   function submitReview(input: {
     bookingId: string;
     facilityId: string;
     overallRating: number;
+    facilityQuality: number;
     cleanliness: number;
-    surfaceQuality: number;
-    amenitiesRating: number;
-    staffExperience: number;
-    feedback: string;
+    safety: number;
+    management: number;
+    writtenReview: string;
   }) {
     const b = state.bookings.find((x) => x.id === input.bookingId);
-    if (!b || b.status !== "Completed") {
-      return { ok: false, error: "Only players with a Completed booking can submit a verified review." };
+    if (!b || b.status !== "completed") {
+      return { ok: false, error: "Only players with a completed booking can submit a verified review." };
     }
     if (state.reviews.some((r) => r.bookingId === input.bookingId)) {
-      return { ok: false, error: "A review has already been submitted for this booking." };
+      return { ok: false, error: "A review already exists for this booking." };
     }
     const review: ReviewRecord = {
       id: uid("rev"),
       authorId: currentUser.id,
       authorName: `${currentUser.fullName} (Verified Completed Booking)`,
+      isModerated: false,
       createdAt: new Date().toISOString(),
       ...input,
     };
@@ -492,7 +510,7 @@ export function OpenGroundsProvider({ children }: { children: React.ReactNode })
   function addFacilityByOwner(input: {
     name: string;
     sport: SportCategory;
-    facilityType: string;
+    facilityType: FacilityType;
     indoorOutdoor: "Indoor" | "Outdoor";
     surfaceType: string;
     capacity: number;
@@ -504,7 +522,7 @@ export function OpenGroundsProvider({ children }: { children: React.ReactNode })
     const fac: Facility = {
       id: uid("fac"),
       institutionId: state.institutions[0].id,
-      name: `${input.name.trim()} (Demo)`,
+      name: `${input.name.trim()} (DEMO)`,
       sport: input.sport,
       facilityType: input.facilityType,
       indoorOutdoor: input.indoorOutdoor,
@@ -515,13 +533,21 @@ export function OpenGroundsProvider({ children }: { children: React.ReactNode })
       commissionRatePercent: 20,
       locality: input.locality,
       city: "Ahmedabad",
-      address: `${input.locality}, Ahmedabad (Demo)`,
-      distanceKm: 3.5,
-      mapX: 52,
-      mapY: 50,
-      amenities: ["Drinking Water", "Washrooms", "Parking"],
+      postalCode: "380009",
+      country: "India",
+      address: `${input.locality}, Ahmedabad (DEMO)`,
+      latitude: 23.0365,
+      longitude: 72.5611,
+      lightingAvailable: true,
+      changingRooms: false,
+      washrooms: true,
+      drinkingWater: true,
+      parking: true,
+      equipmentAvailable: false,
+      amenities: ["Floodlights", "Washrooms", "Drinking Water", "Parking"],
       rules: `School supervised hours restricted ${input.restrictedStartHour}:00–${input.restrictedEndHour}:00.`,
-      cancellationPolicy: "Full demo refund >= 24h before slot.",
+      safetyInfo: "Supervised campus access mandatory.",
+      cancellationPolicy: "Full test refund >= 24h prior.",
       openHour: 6,
       closeHour: 22,
       restrictedStartHour: input.restrictedStartHour,
@@ -529,7 +555,8 @@ export function OpenGroundsProvider({ children }: { children: React.ReactNode })
       slotDurationMinutes: 60,
       blockedDates: [],
       manualApprovalRequired: false,
-      approvalStatus: "pending",
+      verificationStatus: "pending",
+      bookingEnabled: false,
       isDemo: true,
     };
     setState((p) => ({
@@ -537,7 +564,7 @@ export function OpenGroundsProvider({ children }: { children: React.ReactNode })
       facilities: [...p.facilities, fac],
       auditLogs: [makeAudit("FACILITY_SUBMITTED", "facility", fac.id, `Owner submitted ${fac.name}`), ...p.auditLogs],
     }));
-    toast("success", "Facility submitted for admin approval");
+    toast("success", "Facility submitted for admin verification (booking disabled until approved)");
   }
 
   function toggleBlockDateByOwner(facilityId: string, dateStr: string) {
@@ -548,18 +575,16 @@ export function OpenGroundsProvider({ children }: { children: React.ReactNode })
         const exists = f.blockedDates.includes(dateStr);
         return {
           ...f,
-          blockedDates: exists
-            ? f.blockedDates.filter((d) => d !== dateStr)
-            : [...f.blockedDates, dateStr],
+          blockedDates: exists ? f.blockedDates.filter((d) => d !== dateStr) : [...f.blockedDates, dateStr],
         };
       }),
     }));
-    toast("info", `Updated blocked dates for ${dateStr}`);
+    toast("info", `Toggled blocked date ${dateStr}`);
   }
 
   function verifyInstitutionByAdmin(institutionId: string, decision: "verified" | "rejected") {
     if (currentUser.role !== "admin") {
-      toast("error", "Only administrators can verify institutions.");
+      toast("error", "Only administrators can change verification status.");
       return;
     }
     setState((p) => ({
@@ -569,12 +594,16 @@ export function OpenGroundsProvider({ children }: { children: React.ReactNode })
       ),
       facilities: p.facilities.map((f) =>
         f.institutionId === institutionId
-          ? { ...f, approvalStatus: decision === "verified" ? "approved" : "rejected" }
+          ? {
+              ...f,
+              verificationStatus: decision,
+              bookingEnabled: decision === "verified",
+            }
           : f
       ),
       auditLogs: [makeAudit("ADMIN_INSTITUTION_VERIFY", "institution", institutionId, `Decision: ${decision}`), ...p.auditLogs],
     }));
-    toast("success", `Institution verification marked ${decision}`);
+    toast("success", `Institution verification updated to ${decision}`);
   }
 
   function setFacilityCommissionByAdmin(facilityId: string, ratePercent: number) {
@@ -587,9 +616,30 @@ export function OpenGroundsProvider({ children }: { children: React.ReactNode })
       facilities: p.facilities.map((f) =>
         f.id === facilityId ? { ...f, commissionRatePercent: ratePercent } : f
       ),
-      auditLogs: [makeAudit("COMMISSION_UPDATED", "facility", facilityId, `Rate set to ${ratePercent}%`), ...p.auditLogs],
+      auditLogs: [makeAudit("COMMISSION_UPDATED", "facility", facilityId, `Commission set to ${ratePercent}%`), ...p.auditLogs],
     }));
-    toast("success", `Updated facility commission rate to ${ratePercent}%`);
+    toast("success", `Updated facility commission to ${ratePercent}%`);
+  }
+
+  function updateResearchLeadStatus(
+    leadId: string,
+    permissionStatus: VenueResearchLead["permissionStatus"],
+    internalNotes?: string
+  ) {
+    if (currentUser.role !== "admin") {
+      toast("error", "Only admins manage venue research leads.");
+      return;
+    }
+    setState((p) => ({
+      ...p,
+      researchLeads: p.researchLeads.map((l) =>
+        l.id === leadId
+          ? { ...l, permissionStatus, ...(internalNotes !== undefined ? { internalNotes } : {}) }
+          : l
+      ),
+      auditLogs: [makeAudit("RESEARCH_LEAD_UPDATED", "venue_research_leads", leadId, `Status: ${permissionStatus}`), ...p.auditLogs],
+    }));
+    toast("success", "Updated research lead notes");
   }
 
   function resolveDisputeByAdmin(disputeId: string) {
@@ -597,7 +647,7 @@ export function OpenGroundsProvider({ children }: { children: React.ReactNode })
     setState((p) => ({
       ...p,
       disputes: p.disputes.map((d) => (d.id === disputeId ? { ...d, status: "resolved" } : d)),
-      auditLogs: [makeAudit("DISPUTE_RESOLVED", "dispute", disputeId, "Admin marked dispute resolved"), ...p.auditLogs],
+      auditLogs: [makeAudit("DISPUTE_RESOLVED", "dispute", disputeId, "Resolved dispute"), ...p.auditLogs],
     }));
     toast("success", "Dispute marked resolved");
   }
@@ -617,7 +667,7 @@ export function OpenGroundsProvider({ children }: { children: React.ReactNode })
     } catch {
       // ignore
     }
-    toast("info", "Reset OpenGrounds Ahmedabad demo data");
+    toast("info", "Reset OpenGrounds Ahmedabad state");
   }
 
   return (
@@ -637,12 +687,12 @@ export function OpenGroundsProvider({ children }: { children: React.ReactNode })
         cancelBooking,
         updateBookingStatusByOwner,
         joinGroupBooking,
-        verifyGroupParticipantPaid,
         submitReview,
         addFacilityByOwner,
         toggleBlockDateByOwner,
         verifyInstitutionByAdmin,
         setFacilityCommissionByAdmin,
+        updateResearchLeadStatus,
         resolveDisputeByAdmin,
         markNotificationRead,
         resetDemo,

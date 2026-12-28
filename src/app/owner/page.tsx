@@ -7,7 +7,7 @@ import { formatPaiseINR } from "@/lib/money";
 export default function OwnerOverviewPage() {
   const { state } = useOpenGrounds();
 
-  const activeBookings = state.bookings.filter((b) => b.status === "Confirmed" || b.status === "Completed");
+  const activeBookings = state.bookings.filter((b) => b.status === "confirmed" || b.status === "completed");
   const grossPaise = activeBookings.reduce((a, b) => a + b.grossAmountPaise, 0);
   const commissionPaise = activeBookings.reduce((a, b) => a + b.commissionPaise, 0);
   const ownerSharePaise = activeBookings.reduce((a, b) => a + b.ownerSharePaise, 0);

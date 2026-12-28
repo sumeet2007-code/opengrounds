@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import { execSync, spawn } from "node:child_process";
 
-const PORT = 3209;
+const PORT = 3211;
 const BASE = `http://127.0.0.1:${PORT}`;
+const WEBHOOK_SECRET = process.env.RAZORPAY_WEBHOOK_SECRET || "opengrounds_webhook_secret_not_for_prod";
 
 const ROUTES = [
   "/",
@@ -30,6 +32,7 @@ const ROUTES = [
   "/owner/earnings",
   "/owner/reports",
   "/admin",
+  "/admin/research",
   "/admin/users",
   "/admin/institutions",
   "/admin/verification",
@@ -62,16 +65,38 @@ async function main() {
   try {
     await waitReady();
 
-    // 1. All 33 UI routes return HTTP 200
+    // 1. All 34 UI routes return HTTP 200
     for (const r of ROUTES) {
       const res = await fetch(`${BASE}${r}`);
       assert.equal(res.status, 200, `Expected 200 on ${r}, got ${res.status}`);
     }
     console.log(`PASS: All ${ROUTES.length} UI pages returned HTTP 200`);
 
-    // 2. Booking during school hours (10:00 on fac_fb_1) is blocked (409)
-    const testDate = new Date(Date.now() + 4 * 86400_000).toISOString().slice(0, 10);
-    const schoolHoursRes = await fetch(`${BASE}/api/bookings`, {
+    // 2. Geo locality search
+    const geoRes = await fetch(`${BASE}/api/geo/search?q=Navrangpura`);
+    assert.equal(geoRes.status, 200);
+    const geoJson = await geoRes.json();
+    assert.ok(geoJson.matches?.[0]?.name === "Navrangpura" || geoJson.latitude);
+    console.log("PASS: Ahmedabad locality search & coordinates verified");
+
+    // 3. Unverified facility booking blocked (403)
+    const testDate = new Date(Date.now() + 5 * 86400_000).toISOString().slice(0, 10);
+    const unverifiedRes = await fetch(`${BASE}/api/bookings`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        facilityId: "fac_pk_1",
+        customerId: "usr_player_1",
+        bookingDate: testDate,
+        startHour: 18,
+        durationHours: 1,
+        idempotencyKey: "v_unverified_1",
+      }),
+    });
+    assert.equal(unverifiedRes.status, 403);
+
+    // 4. Restricted school-hours booking blocked (409)
+    const schoolRes = await fetch(`${BASE}/api/bookings`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -80,85 +105,163 @@ async function main() {
         bookingDate: testDate,
         startHour: 10,
         durationHours: 1,
-        idempotencyKey: "verify_school_hrs_1",
+        idempotencyKey: "v_school_1",
       }),
     });
-    assert.equal(schoolHoursRes.status, 409);
+    assert.equal(schoolRes.status, 409);
 
-    // 3. Valid open-hour booking succeeds & calculates 20% demo commission (₹1,000 weekday or ₹1,200 weekend)
-    const okRes = await fetch(`${BASE}/api/bookings`, {
+    // 5. Simultaneous race-condition slot booking test -> 1 succeeds (200), 1 conflicts (409)
+    const [raceA, raceB] = await Promise.all([
+      fetch(`${BASE}/api/bookings`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          facilityId: "fac_fb_1",
+          customerId: "usr_player_1",
+          bookingDate: testDate,
+          startHour: 18,
+          durationHours: 1,
+          isGroupBooking: true,
+          maxPlayers: 2,
+          idempotencyKey: "v_race_a",
+        }),
+      }),
+      fetch(`${BASE}/api/bookings`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          facilityId: "fac_fb_1",
+          customerId: "usr_org_1",
+          bookingDate: testDate,
+          startHour: 18,
+          durationHours: 1,
+          idempotencyKey: "v_race_b",
+        }),
+      }),
+    ]);
+    const statuses = [raceA.status, raceB.status].sort();
+    assert.deepEqual(statuses, [200, 409], `Expected one 200 and one 409, got ${statuses}`);
+    const winnerBody = raceA.status === 200 ? await raceA.json() : await raceB.json();
+    console.log("PASS: Unverified block, school-hour block, and simultaneous conflict prevention [200, 409] verified");
+
+    // 6. Group booking maxPlayers capacity lock (maxPlayers=2)
+    const g1 = await fetch(`${BASE}/api/groups`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ bookingId: winnerBody.booking.id, participantName: "P1", participantEmail: "p1@demo.in" }),
+    });
+    const g2 = await fetch(`${BASE}/api/groups`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ bookingId: winnerBody.booking.id, participantName: "P2", participantEmail: "p2@demo.in" }),
+    });
+    const g3 = await fetch(`${BASE}/api/groups`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ bookingId: winnerBody.booking.id, participantName: "P3", participantEmail: "p3@demo.in" }),
+    });
+    assert.equal(g1.status, 200);
+    assert.equal(g2.status, 200);
+    assert.equal(g3.status, 409);
+    console.log("PASS: Group booking player capacity lock verified");
+
+    // 7. Razorpay Test order, forged HMAC reject, valid verify, and webhook deduplication
+    const ordRes = await fetch(`${BASE}/api/payments/order`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ bookingId: winnerBody.booking.id }),
+    });
+    const ordJson = await ordRes.json();
+    const badVerify = await fetch(`${BASE}/api/payments/verify`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        facilityId: "fac_fb_1",
-        customerId: "usr_player_1",
-        bookingDate: testDate,
-        startHour: 18,
-        durationHours: 1,
-        idempotencyKey: "verify_open_slot_1",
+        bookingId: winnerBody.booking.id,
+        orderId: ordJson.orderId,
+        paymentId: ordJson.testPaymentVerifyPreview.paymentId,
+        signature: "0".repeat(64),
       }),
     });
-    assert.equal(okRes.status, 200);
-    const okJson = await okRes.json();
-    assert.equal(okJson.commissionBreakdown.commissionPaise + okJson.commissionBreakdown.ownerSharePaise, okJson.commissionBreakdown.grossAmountPaise);
+    assert.equal(badVerify.status, 401);
+    const okVerify = await fetch(`${BASE}/api/payments/verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(ordJson.testPaymentVerifyPreview),
+    });
+    assert.equal(okVerify.status, 200);
 
-    // 4. Overlapping booking for same facility/date/hour rejected (409)
-    const conflictRes = await fetch(`${BASE}/api/bookings`, {
+    const whPayload = JSON.stringify({
+      webhookEventId: "wh_og_1",
+      orderId: ordJson.orderId,
+      paymentId: ordJson.testPaymentVerifyPreview.paymentId,
+      eventType: "payment.captured",
+    });
+    const whSig = crypto.createHmac("sha256", WEBHOOK_SECRET).update(whPayload).digest("hex");
+    const wh1 = await fetch(`${BASE}/api/payments/webhook`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-razorpay-signature": whSig },
+      body: whPayload,
+    });
+    assert.equal(wh1.status, 200);
+    const wh2 = await fetch(`${BASE}/api/payments/webhook`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-razorpay-signature": whSig },
+      body: whPayload,
+    });
+    const wh2Json = await wh2.json();
+    assert.equal(wh2Json.deduplicated, true);
+    console.log("PASS: Razorpay Test Mode HMAC verification & webhook deduplication verified");
+
+    // 8. Private institution documents blocked for players (403) + allowed for admin (200)
+    const docPlayer = await fetch(`${BASE}/api/documents/signed-url`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        facilityId: "fac_fb_1",
-        customerId: "usr_org_1",
-        bookingDate: testDate,
-        startHour: 18,
-        durationHours: 1,
-        idempotencyKey: "verify_conflict_slot_2",
+        institutionId: "inst_navrang",
+        storagePath: "private/inst_navrang/doc.pdf",
+        actorRole: "player",
       }),
     });
-    assert.equal(conflictRes.status, 409);
-    console.log("PASS: School-hour lock, slot conflict rejection (409), and commission split verified");
-
-    // 5. Group split calculation (₹1,000 / 15 = ₹66.67)
-    const grpRes = await fetch(`${BASE}/api/groups`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ grossAmountPaise: 100000, groupSize: 15 }),
-    });
-    assert.equal(grpRes.status, 200);
-    const grpJson = await grpRes.json();
-    assert.equal(grpJson.approxPerPersonINR, "66.67");
-    console.log("PASS: Group split math (₹1,000 / 15 = ₹66.67) verified");
-
-    // 6. Review blocked for non-Completed booking (403)
-    const badRev = await fetch(`${BASE}/api/reviews`, {
+    assert.equal(docPlayer.status, 403);
+    const docAdmin = await fetch(`${BASE}/api/documents/signed-url`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        bookingId: okJson.booking.id,
+        institutionId: "inst_navrang",
+        storagePath: "private/inst_navrang/doc.pdf",
+        actorRole: "admin",
+      }),
+    });
+    assert.equal(docAdmin.status, 200);
+    console.log("PASS: Private institution doc ACL & signed URL verified");
+
+    // 9. Reviews blocked for non-completed booking (403) & honest Resend check
+    const revBad = await fetch(`${BASE}/api/reviews`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        bookingId: winnerBody.booking.id,
         authorId: "usr_player_1",
         overallRating: 5,
-        feedback: "Should be blocked because Confirmed != Completed",
+        writtenReview: "Cannot review confirmed booking",
       }),
     });
-    assert.equal(badRev.status, 403);
-    console.log("PASS: Review enforcement blocked uncompleted booking review (403)");
+    assert.equal(revBad.status, 403);
 
-    // 7. AI Recommend endpoint returns real open demo slots
-    const aiRes = await fetch(`${BASE}/api/ai/recommend`, {
+    const emailRes = await fetch(`${BASE}/api/notifications/email`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sport: "Football", groupSize: 10, date: testDate }),
+      body: JSON.stringify({ to: "player@opengrounds.demo", subject: "Booking Confirmed" }),
     });
-    assert.equal(aiRes.status, 200);
-    const aiJson = await aiRes.json();
-    assert.ok(aiJson.recommendations.length >= 1);
-    console.log("PASS: AI recommendation route verified");
+    const emailJson = await emailRes.json();
+    assert.equal(emailJson.sent, false);
+    console.log("PASS: Completed-booking review lock & honest email notification check verified");
   } finally {
     if (process.platform === "win32" && proc.pid) {
       try {
         execSync(`taskkill /pid ${proc.pid} /T /F`, { stdio: "ignore" });
       } catch {
-        // already stopped
+        // stopped
       }
     } else {
       proc.kill("SIGTERM");

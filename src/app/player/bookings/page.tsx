@@ -31,12 +31,12 @@ export default function PlayerBookingsPage() {
                     <strong className="text-white">{formatPaiseINR(b.grossAmountPaise)}</strong>
                   </p>
                 </div>
-                <span className="rounded-full border border-[#84CC16]/40 bg-[#84CC16]/10 px-3 py-1 font-semibold text-[#A3E635]">
+                <span className="rounded-full border border-[#84CC16]/40 bg-[#84CC16]/10 px-3 py-1 font-semibold uppercase text-[#A3E635]">
                   {b.status}
                 </span>
               </div>
 
-              {b.status === "Confirmed" && (
+              {b.status === "confirmed" && (
                 <button
                   type="button"
                   onClick={() => cancelBooking(b.id)}
@@ -46,12 +46,12 @@ export default function PlayerBookingsPage() {
                 </button>
               )}
 
-              {b.status === "Completed" && !reviewed && (
+              {b.status === "completed" && !reviewed && (
                 <div className="rounded-xl border border-[#1C2D4F] bg-[#071021] p-4 space-y-2">
                   <p className="font-semibold text-[#84CC16]">
-                    Leave Verified Review (Allowed Only After Completed Booking)
+                    Leave Verified Review (Completed Bookings Only)
                   </p>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
                     <select
                       value={rating}
                       onChange={(e) => setRating(Number(e.target.value))}
@@ -64,7 +64,7 @@ export default function PlayerBookingsPage() {
                     <input
                       value={reviewText}
                       onChange={(e) => setReviewText(e.target.value)}
-                      placeholder="Share cleanliness, surface, lighting & staff experience..."
+                      placeholder="Share quality, cleanliness, safety & management feedback..."
                       className="flex-1 rounded-lg border border-[#1C2D4F] bg-[#0D1A33] px-3 py-1 text-white"
                     />
                     <button
@@ -74,11 +74,11 @@ export default function PlayerBookingsPage() {
                           bookingId: b.id,
                           facilityId: b.facilityId,
                           overallRating: rating,
+                          facilityQuality: rating,
                           cleanliness: rating,
-                          surfaceQuality: rating,
-                          amenitiesRating: rating,
-                          staffExperience: rating,
-                          feedback: reviewText,
+                          safety: rating,
+                          management: rating,
+                          writtenReview: reviewText,
                         });
                         setReviewText("");
                       }}
